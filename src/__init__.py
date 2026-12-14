@@ -7,4 +7,11 @@ from .inference import Inference
 from .model import Model
 from .server import Server
 
-__all__ = ["Config", "Container", "Deployment", "Inference", "Model", "Server"]
+__all__: list[str] = [
+    "Config",
+    "Container",
+    "Deployment",
+    "Inference",
+    "Model",
+    "Server",
+]

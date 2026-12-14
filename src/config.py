@@ -1,4 +1,4 @@
-"""Edit these settings, then run python main.py on the Spark."""
+"""Define the shared settings for a DGX Spark deployment."""
 
 from dataclasses import dataclass
 
@@ -10,7 +10,21 @@ from .server import Server
 
 @dataclass(frozen=True)
 class Config:
-    """Settings shared by the deployment, context check and traffic viewer."""
+    """Configure the deployment and its optional clients.
+
+    Attributes
+    ----------
+    model : Model
+        Repository, revision and name exposed through the API.
+    inference : Inference
+        Context length, GPU allocation and concurrency settings.
+    server : Server
+        Address published on the Spark.
+    container : Container
+        Docker image and runtime settings.
+    startup_timeout_seconds : int
+        Maximum wait for the health endpoint, in seconds.
+    """
 
     model: Model = Model(
         repository="Qwen/Qwen3-Coder-Next-FP8",
@@ -26,7 +40,10 @@ class Config:
         tool_call_parser="qwen3_coder",
     )
 
-    server: Server = Server(host="127.0.0.1", port=8000)
+    server: Server = Server(
+        host="127.0.0.1",
+        port=8000,
+    )
 
     container: Container = Container(
         name="spark-serve",
@@ -37,5 +54,9 @@ class Config:
     startup_timeout_seconds: int = 7_200
 
     def __post_init__(self) -> None:
-        if type(self.startup_timeout_seconds) is not int or self.startup_timeout_seconds < 1:
+        """Reject non-positive or fractional startup timeouts."""
+        if (
+            type(self.startup_timeout_seconds) is not int
+            or self.startup_timeout_seconds < 1
+        ):
             raise ValueError("startup_timeout_seconds must be a positive integer.")

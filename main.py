@@ -6,6 +6,7 @@ from src import Config, Deployment
 
 
 def main() -> None:
+    """Launch vLLM, wait for readiness and verify a chat completion."""
     deployment = Deployment(Config())
     deployment.start()
     deployment.wait_until_ready()
