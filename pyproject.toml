@@ -1,0 +1,6 @@
+[project]
+name = "spark-serve"
+version = "0.1.0"
+description = "Run a vLLM model on a DGX Spark"
+requires-python = ">=3.10"
+dependencies = []

@@ -6,21 +6,23 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-os.umask(0o077)
-DB = Path(__file__).with_name('traffic.sqlite3')
-with sqlite3.connect(DB) as db:
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('CREATE TABLE IF NOT EXISTS traffic (id INTEGER PRIMARY KEY, started TEXT, method TEXT, path TEXT, request TEXT, status INTEGER, response TEXT, elapsed REAL, state TEXT)')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src import Config
 
-PAGE = r'''<!doctype html><html lang="en"><meta charset="utf-8"><title>Qwen API traffic</title>
+server = Config().server
+DB = ROOT / 'traffic.sqlite3'
+
+PAGE = r'''<!doctype html><html lang="en"><meta charset="utf-8"><title>vLLM API traffic</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{font:16px system-ui;background:#10151e;color:#e5eaf3;margin:0;padding:28px}h1{margin:0 0 8px}p{color:#aebad0}code{color:#a4cffb}main{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:24px;margin-top:24px}button{display:block;width:100%;text-align:left;background:#1c2635;color:inherit;border:1px solid #35455c;border-radius:8px;padding:14px;margin-bottom:8px;cursor:pointer}button:hover{border-color:#83bfff}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#182130;padding:18px;border-radius:8px;font-size:13px}h2{font-size:18px}#status{color:#9dc8ab}@media(max-width:750px){main{grid-template-columns:1fr}}</style>
-<h1>Qwen API traffic</h1><p>Requests sent through <code>http://localhost:8001/v1</code> appear here. Existing direct traffic to port 8000 is not captured.</p>
+<h1>vLLM API traffic</h1><p>Requests sent through <code>http://localhost:8001/v1</code> appear here. Direct requests to vLLM bypass this recorder.</p>
 <p id="status">Connecting…</p><main><section id="list"></section><section><h2 id="title">Select a request</h2><h2>Request body</h2><pre id="request">No request selected.</pre><h2>Response body</h2><pre id="response">No response selected.</pre></section></main>
 <script>
 let selected=null;
@@ -89,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         start = time.monotonic()
         rid = query('INSERT INTO traffic(started,method,path,request,response,state) VALUES(?,?,?,?,?,?)',
                     (datetime.datetime.now(datetime.timezone.utc).isoformat(), self.command, self.path, body.decode('utf-8', 'replace'), '', 'running'))
-        conn = http.client.HTTPConnection('127.0.0.1', 8000, timeout=600)
+        conn = http.client.HTTPConnection(server.client_host, server.port, timeout=600)
         parts = []
         status = None
         sent_headers = False
@@ -145,6 +147,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    if server.port == 8001:
+        raise SystemExit("The traffic viewer needs port 8001. Choose another vLLM port.")
+    os.umask(0o077)
+    with sqlite3.connect(DB) as db:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('CREATE TABLE IF NOT EXISTS traffic (id INTEGER PRIMARY KEY, started TEXT, method TEXT, path TEXT, request TEXT, status INTEGER, response TEXT, elapsed REAL, state TEXT)')
     query("UPDATE traffic SET state='interrupted by restart' WHERE state='running'")
     print('Traffic dashboard and API proxy: http://127.0.0.1:8001', flush=True)
     ThreadingHTTPServer(('127.0.0.1', 8001), Handler).serve_forever()

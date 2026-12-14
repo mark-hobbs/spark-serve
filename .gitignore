@@ -5,6 +5,9 @@ __pycache__/
 
 # Downloaded model weights and caches
 /cache/
+/runtime/
+/.ruff_cache/
+/dist/
 
 # Runtime logs and process IDs
 *.log
