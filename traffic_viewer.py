@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Local vLLM traffic recorder. Route clients to port 8001 to capture traffic."""
+import datetime
+import http.client
+import json
+import os
+from pathlib import Path
+import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+os.umask(0o077)
+DB = Path(__file__).with_name('traffic.sqlite3')
+with sqlite3.connect(DB) as db:
+    db.execute('PRAGMA journal_mode=WAL')
+    db.execute('CREATE TABLE IF NOT EXISTS traffic (id INTEGER PRIMARY KEY, started TEXT, method TEXT, path TEXT, request TEXT, status INTEGER, response TEXT, elapsed REAL, state TEXT)')
+
+PAGE = r'''<!doctype html><html lang="en"><meta charset="utf-8"><title>Qwen API traffic</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px system-ui;background:#10151e;color:#e5eaf3;margin:0;padding:28px}h1{margin:0 0 8px}p{color:#aebad0}code{color:#a4cffb}main{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:24px;margin-top:24px}button{display:block;width:100%;text-align:left;background:#1c2635;color:inherit;border:1px solid #35455c;border-radius:8px;padding:14px;margin-bottom:8px;cursor:pointer}button:hover{border-color:#83bfff}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#182130;padding:18px;border-radius:8px;font-size:13px}h2{font-size:18px}#status{color:#9dc8ab}@media(max-width:750px){main{grid-template-columns:1fr}}</style>
+<h1>Qwen API traffic</h1><p>Requests sent through <code>http://localhost:8001/v1</code> appear here. Existing direct traffic to port 8000 is not captured.</p>
+<p id="status">Connecting…</p><main><section id="list"></section><section><h2 id="title">Select a request</h2><h2>Request body</h2><pre id="request">No request selected.</pre><h2>Response body</h2><pre id="response">No response selected.</pre></section></main>
+<script>
+let selected=null;
+function pretty(s){try{return JSON.stringify(JSON.parse(s),null,2)}catch{return s||'(empty)'}}
+async function detail(id){selected=id;const r=await fetch('/_traffic/'+id);if(!r.ok)throw Error('Cannot load request');const v=await r.json();document.getElementById('title').textContent='#'+v.id+' · '+v.method+' '+v.path+' · '+(v.status||'pending')+' · '+v.state+' · '+(v.elapsed||0).toFixed(2)+'s';document.getElementById('request').textContent=pretty(v.request);document.getElementById('response').textContent=pretty(v.response)}
+async function refresh(){try{const r=await fetch('/_traffic');if(!r.ok)throw Error('Cannot load traffic');const rows=await r.json();document.getElementById('status').textContent='Live · latest '+rows.length+' requests · refreshes every second';const list=document.getElementById('list');list.replaceChildren();for(const v of rows){const b=document.createElement('button');b.textContent='#'+v.id+' · '+(v.status||'pending')+' · '+v.method+' '+v.path+'\n'+v.started+' · '+v.state;b.onclick=()=>detail(v.id).catch(showError);list.append(b)}if(selected!==null)await detail(selected);else if(rows.length)await detail(rows[0].id)}catch(e){showError(e)}finally{setTimeout(refresh,1000)}}
+function showError(e){document.getElementById('status').textContent='Connection error: '+e.message}refresh();
+</script></html>'''
+
+HOP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length'}
+
+def query(sql, args=(), one=False):
+    with sqlite3.connect(DB, timeout=10) as db:
+        db.row_factory = sqlite3.Row
+        cur = db.execute(sql, args)
+        if cur.description:
+            rows = [dict(row) for row in cur.fetchall()]
+            return (rows[0] if rows else None) if one else rows
+        return cur.lastrowid
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send_body(self, status, body, kind='application/json'):
+        self.send_response(status)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == '/':
+            return self.send_body(200, PAGE.encode(), 'text/html; charset=utf-8')
+        if path == '/_traffic':
+            rows = query('SELECT id,started,method,path,status,elapsed,state FROM traffic ORDER BY id DESC LIMIT 100')
+            return self.send_body(200, json.dumps(rows).encode())
+        if path.startswith('/_traffic/'):
+            try:
+                row = query('SELECT * FROM traffic WHERE id=?', (int(path.rsplit('/', 1)[1]),), one=True)
+            except ValueError:
+                row = None
+            return self.send_body(200 if row else 404, json.dumps(row).encode())
+        self.proxy()
+
+    def proxy(self):
+        if not urlsplit(self.path).path.startswith('/v1/'):
+            return self.send_body(404, b'{"error":"Use / for the dashboard or /v1/ for the API"}')
+        if self.headers.get('Transfer-Encoding'):
+            self.close_connection = True
+            return self.send_body(411, b'{"error":"Content-Length required"}')
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if length < 0:
+                raise ValueError()
+        except ValueError:
+            self.close_connection = True
+            return self.send_body(400, b'{"error":"Invalid Content-Length"}')
+        body = self.rfile.read(length)
+        start = time.monotonic()
+        rid = query('INSERT INTO traffic(started,method,path,request,response,state) VALUES(?,?,?,?,?,?)',
+                    (datetime.datetime.now(datetime.timezone.utc).isoformat(), self.command, self.path, body.decode('utf-8', 'replace'), '', 'running'))
+        conn = http.client.HTTPConnection('127.0.0.1', 8000, timeout=600)
+        parts = []
+        status = None
+        sent_headers = False
+        state = 'complete'
+        last_save = start
+        try:
+            blocked = HOP | {'host'} | {v.strip().lower() for v in self.headers.get('Connection', '').split(',')}
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in blocked}
+            conn.request(self.command, self.path, body=body, headers=headers)
+            upstream = conn.getresponse()
+            status = upstream.status
+            query('UPDATE traffic SET status=? WHERE id=?', (status, rid))
+            self.send_response(status)
+            blocked_response = HOP | {v.strip().lower() for v in (upstream.getheader('Connection') or '').split(',')}
+            for k, v in upstream.getheaders():
+                if k.lower() not in blocked_response:
+                    self.send_header(k, v)
+            self.send_header('Transfer-Encoding', 'chunked')
+            self.end_headers()
+            sent_headers = True
+            while True:
+                chunk = upstream.read1(65536)
+                if not chunk:
+                    break
+                parts.append(chunk)
+                self.wfile.write(('%x\r\n' % len(chunk)).encode() + chunk + b'\r\n')
+                self.wfile.flush()
+                if time.monotonic() - last_save >= 0.5:
+                    query('UPDATE traffic SET response=?,elapsed=? WHERE id=?', (b''.join(parts).decode('utf-8', 'replace'), time.monotonic()-start, rid))
+                    last_save = time.monotonic()
+            self.wfile.write(b'0\r\n\r\n')
+            self.wfile.flush()
+        except Exception as exc:
+            state = 'error: ' + str(exc)
+            self.close_connection = True
+            if not sent_headers:
+                status = 502
+                payload = json.dumps({'error': str(exc)}).encode()
+                parts.append(payload)
+                try:
+                    self.send_body(status, payload)
+                except OSError:
+                    pass
+        finally:
+            conn.close()
+            query('UPDATE traffic SET status=?,response=?,elapsed=?,state=? WHERE id=?',
+                  (status, b''.join(parts).decode('utf-8', 'replace'), time.monotonic()-start, state, rid))
+
+    do_POST = proxy
+    do_PUT = proxy
+    do_DELETE = proxy
+    do_PATCH = proxy
+
+
+if __name__ == '__main__':
+    query("UPDATE traffic SET state='interrupted by restart' WHERE state='running'")
+    print('Traffic dashboard and API proxy: http://127.0.0.1:8001', flush=True)
+    ThreadingHTTPServer(('127.0.0.1', 8001), Handler).serve_forever()

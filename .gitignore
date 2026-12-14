@@ -1,0 +1,26 @@
+# Python virtual environment and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+
+# Downloaded model weights and caches
+/cache/
+
+# Runtime logs and process IDs
+*.log
+*.pid
+
+# Generated deployment state and test results
+/status.json
+/model-revision.json
+/smoke-test.json
+/context-test-results.json
+
+# Captured request/response database and SQLite sidecar files
+/traffic.sqlite3
+/traffic.sqlite3-*
+
+# Local environment settings
+.env
+.env.*
+!.env.example
