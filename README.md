@@ -67,3 +67,14 @@ On 13 November 2026, Qwen3-Coder-Next-FP8 on DGX Spark retrieved all three value
 | 65,536 | 65,280 | ~24 s |
 | 131,072 | 130,816 | ~59 s |
 | 262,144 | 261,888 | ~152 s |
+
+## Remote access
+
+| Network access method | Suitable use case | Key considerations |
+| --- | --- | --- |
+| **SSH tunnel** | Individual access where SSH connectivity to the remote machine (DGX Spark) is established. | Keeps the model API private but requires an active SSH tunnel. |
+| **Direct LAN access** | Workstation and remote machine (DGX Spark) connected to the same trusted local network. | Simplifies connectivity but requires appropriate network access controls. |
+| **Private VPN** | Remote access across different networks. | Provides secure, private connectivity, supporting either SSH tunnelling or direct API access. |
+| **Authenticated HTTPS gateway** | Multiple users or applications requiring a common API endpoint. | Provides centralised authentication and access control but introduces additional infrastructure and maintenance requirements. |
+
+For a single workstation, an **SSH tunnel** is generally the simplest approach. A **private VPN** is preferable for remote access across different networks, optionally combined with SSH tunnelling. An **authenticated HTTPS gateway** is appropriate for multi-user environments requiring a shared endpoint and centralised access management.
