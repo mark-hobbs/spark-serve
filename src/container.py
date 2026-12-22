@@ -1,11 +1,11 @@
 """Manage the Docker container and persistent Hugging Face cache."""
 
 import re
-import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .output import heading, show_command, success
 from .server import Server
 
 ROOT: Path = Path(__file__).resolve().parents[1]
@@ -15,13 +15,15 @@ IMAGE: str = (
 )
 
 
-def run_docker(*args: str) -> str:
+def run_docker(*args: str, show: bool = True) -> str:
     """Print the shell-quoted command, run Docker and return its standard output.
 
     Parameters
     ----------
     *args : str
         Docker subcommand and arguments.
+    show : bool
+        Print the command before execution.
 
     Returns
     -------
@@ -29,10 +31,8 @@ def run_docker(*args: str) -> str:
         Standard output without surrounding whitespace.
     """
     command = ["docker", *args]
-    print(
-        f"$ {shlex.join(command)}",
-        flush=True,
-    )
+    if show:
+        show_command(command)
     result = subprocess.run(
         command,
         check=True,
@@ -89,10 +89,7 @@ class Container:
             "-c",
             "import torch; print(torch.cuda.get_device_name())",
         )
-        print(
-            device,
-            flush=True,
-        )
+        success(f"GPU detected    {device}")
 
     def start(self, server: Server, command: list[str]) -> None:
         """Start vLLM and replace any matching container from this checkout.
@@ -112,6 +109,7 @@ class Container:
 
         # Only replace a container started by this checkout.
         label = f"spark-serve.project={ROOT}"
+        heading(f"Check for an existing {self.name} container")
         previous = run_docker(
             "ps",
             "--all",
@@ -122,10 +120,7 @@ class Container:
             f"name=^/{re.escape(self.name)}$",
         )
         if previous:
-            print(
-                f"Replacing {self.name}...",
-                flush=True,
-            )
+            heading(f"Stop and remove {self.name}")
             run_docker(
                 "stop",
                 previous,
@@ -135,6 +130,9 @@ class Container:
                 previous,
             )
 
+            success(f"Previous container removed    {previous[:12]}")
+
+        heading("Start the vLLM server")
         container_id = run_docker(
             "run",
             "--detach",
@@ -153,12 +151,9 @@ class Container:
             self.image,
             *command,
         )
-        print(
-            f"Started {self.name} ({container_id})",
-            flush=True,
-        )
+        success(f"Container started    {self.name} ({container_id[:12]})")
 
-    def is_running(self) -> bool:
+    def is_running(self, *, show: bool = True) -> bool:
         """Check whether the named container is running.
 
         Returns
@@ -171,5 +166,6 @@ class Container:
             "--format",
             "{{.State.Running}}",
             self.name,
+            show=show,
         )
         return running == "true"

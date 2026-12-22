@@ -2,10 +2,12 @@
 
 import json
 import time
+from datetime import datetime
 from dataclasses import dataclass
 
 from .config import Config
 from .container import ROOT
+from .output import duration, heading, interactive, style, success
 
 
 @dataclass
@@ -47,22 +49,20 @@ class Deployment:
 
     def start(self) -> None:
         """Check GPU access before replacing the running service."""
-        print(
-            "Checking GPU access in the vLLM image...",
-            flush=True,
-        )
+        heading("Check GPU access in the vLLM image")
         self.config.container.check_gpu()
-        print(
-            f"Starting {self.config.model.repository}...",
-            flush=True,
-        )
         self.config.container.start(
             self.config.server,
             self.build_command(),
         )
 
-    def wait_until_ready(self) -> None:
+    def wait_until_ready(self, *, verbose: bool = False) -> None:
         """Poll the health endpoint while the container is running.
+
+        Parameters
+        ----------
+        verbose : bool
+            Show every inspection and health request.
 
         Raises
         ------
@@ -75,30 +75,65 @@ class Deployment:
         server = self.config.server
         timeout = self.config.startup_timeout_seconds
         logs = f"docker logs -f {container.name}"
-        print(
-            f"Waiting for vLLM. Follow startup with {logs}",
-            flush=True,
-        )
+        heading("Wait for vLLM")
+        print(f"  Follow startup with {logs}")
+        live = interactive() and not verbose
         start = time.monotonic()
         deadline = start + timeout
-        while time.monotonic() < deadline:
-            if not container.is_running():
-                raise RuntimeError(f"The container stopped. See {logs}.")
-            elapsed = int(time.monotonic() - start)
-            print(
-                f"GET {server.health_url} ({elapsed}s elapsed, {timeout}s limit)",
-                flush=True,
-            )
-            if server.is_healthy():
+        attempt = 0
+        next_report = 0
+        width = 0
+        try:
+            while time.monotonic() < deadline:
+                show = verbose or attempt == 0
+                if not container.is_running(show=show):
+                    raise RuntimeError(f"The container stopped. See {logs}.")
+                if show:
+                    print(
+                        f"  GET {server.health_url}",
+                        flush=True,
+                    )
+                if server.is_healthy():
+                    break
+                elapsed = int(time.monotonic() - start)
+                status = (
+                    f"Waiting for vLLM    {duration(elapsed)} / {duration(timeout)}"
+                )
+                if live:
+                    spinner = style(
+                        "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[attempt % 10],
+                        "36",
+                    )
+                    if len(status) > width:
+                        width = len(status)
+                    print(
+                        f"\r  {spinner} {status:<{width}}",
+                        end="",
+                        flush=True,
+                    )
+                elif verbose or elapsed >= next_report:
+                    print(
+                        f"  {datetime.now():%H:%M:%S}  {status}",
+                        flush=True,
+                    )
+                    next_report = elapsed + 60
+                attempt += 1
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(5 if remaining > 5 else remaining)
+            else:
+                raise TimeoutError(
+                    f"vLLM was not ready after {duration(timeout)}. See {logs}."
+                )
+        finally:
+            if width:
                 print(
-                    "Health check passed (HTTP 200).",
+                    "\r" + " " * (width + 4) + "\r",
+                    end="",
                     flush=True,
                 )
-                return
-            remaining = deadline - time.monotonic()
-            if remaining > 0:
-                time.sleep(5 if remaining > 5 else remaining)
-        raise TimeoutError(f"vLLM was not ready after {timeout} seconds. See {logs}.")
+        elapsed = int(time.monotonic() - start)
+        success(f"Server healthy    HTTP 200 ({duration(elapsed)})")
 
     def test(self) -> None:
         """Request a completion and save the response to the results directory.
@@ -118,9 +153,13 @@ class Deployment:
             "max_tokens": 32,
             "temperature": 0,
         }
+        heading("Request a test completion")
+        print(f"  POST {server.url}{path} ({duration(timeout)} timeout)")
         print(
-            f"Requesting a test completion...\n"
-            f"POST {server.url}{path} ({timeout}s timeout)\n{json.dumps(payload)}",
+            json.dumps(
+                payload,
+                indent=2,
+            ),
             flush=True,
         )
         with server.post(
@@ -148,6 +187,13 @@ class Deployment:
             + "\n",
             encoding="utf-8",
         )
-        print(f"Test reply: {message['content']!r}")
-        print(f"Saved the response to {output}")
-        print(f"{model} is ready at {server.url}/v1")
+        success(f"Smoke test passed    {message['content']!r}")
+        heading("Server ready")
+        endpoint = style(
+            f"{server.url}/v1",
+            "1;36",
+        )
+        print(f"  API endpoint    {endpoint}")
+        print(f"  Model           {model}")
+        print(f"  Test results    {output.relative_to(ROOT)}")
+        print(f"  Logs            docker logs -f {self.config.container.name}")
