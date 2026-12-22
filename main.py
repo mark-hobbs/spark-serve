@@ -29,8 +29,8 @@ def main() -> None:
         )
     else:
         inference = config.inference
-        print(f"  Model             {config.model.repository}")
-        print(f"  Served name       {config.model.served_name}")
+        print(f"  Model repository  {config.model.repository}")
+        print(f"  API model name    {config.model.served_name}")
         print(f"  Revision          {(config.model.revision or 'default')[:12]}")
         print(f"  Image             {config.container.image.partition('@')[0]}")
         print(f"  Context length    {inference.context_length:,} tokens")

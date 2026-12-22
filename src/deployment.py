@@ -143,12 +143,12 @@ class Deployment:
         RuntimeError
             If the API returns no generated text.
         """
-        model = self.config.model.served_name
+        api_model_name = self.config.model.served_name
         server = self.config.server
         path = "/v1/chat/completions"
         timeout = 300
         payload = {
-            "model": model,
+            "model": api_model_name,
             "messages": [{"role": "user", "content": "Reply with the word ready."}],
             "max_tokens": 32,
             "temperature": 0,
@@ -194,6 +194,6 @@ class Deployment:
             "1;36",
         )
         print(f"  API endpoint    {endpoint}")
-        print(f"  Model           {model}")
+        print(f"  API model name  {api_model_name}")
         print(f"  Test results    {output.relative_to(ROOT)}")
         print(f"  Logs            docker logs -f {self.config.container.name}")
