@@ -38,6 +38,11 @@ class Server:
         """str: Base URL shared by health, tokenisation and chat requests."""
         return f"http://{self.client_host}:{self.port}"
 
+    @property
+    def health_url(self) -> str:
+        """str: Endpoint polled during startup."""
+        return f"{self.url}/health"
+
     def is_healthy(self) -> bool:
         """Check whether the health endpoint returns HTTP 200.
 
@@ -48,7 +53,7 @@ class Server:
         """
         try:
             with urlopen(
-                f"{self.url}/health",
+                self.health_url,
                 timeout=5,
             ) as response:
                 return response.status == 200

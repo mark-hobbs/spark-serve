@@ -72,17 +72,28 @@ class Deployment:
             If the configured startup timeout expires.
         """
         container = self.config.container
+        server = self.config.server
         timeout = self.config.startup_timeout_seconds
         logs = f"docker logs -f {container.name}"
         print(
             f"Waiting for vLLM. Follow startup with {logs}",
             flush=True,
         )
-        deadline = time.monotonic() + timeout
+        start = time.monotonic()
+        deadline = start + timeout
         while time.monotonic() < deadline:
             if not container.is_running():
                 raise RuntimeError(f"The container stopped. See {logs}.")
-            if self.config.server.is_healthy():
+            elapsed = int(time.monotonic() - start)
+            print(
+                f"GET {server.health_url} ({elapsed}s elapsed, {timeout}s limit)",
+                flush=True,
+            )
+            if server.is_healthy():
+                print(
+                    "Health check passed (HTTP 200).",
+                    flush=True,
+                )
                 return
             remaining = deadline - time.monotonic()
             if remaining > 0:
@@ -99,20 +110,23 @@ class Deployment:
         """
         model = self.config.model.served_name
         server = self.config.server
-        print(
-            "Requesting a test completion...",
-            flush=True,
-        )
+        path = "/v1/chat/completions"
+        timeout = 300
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": "Reply with the word ready."}],
             "max_tokens": 32,
             "temperature": 0,
         }
+        print(
+            f"Requesting a test completion...\n"
+            f"POST {server.url}{path} ({timeout}s timeout)\n{json.dumps(payload)}",
+            flush=True,
+        )
         with server.post(
-            "/v1/chat/completions",
+            path,
             payload,
-            timeout=300,
+            timeout=timeout,
         ) as response:
             result = json.load(response)
 
@@ -134,4 +148,6 @@ class Deployment:
             + "\n",
             encoding="utf-8",
         )
+        print(f"Test reply: {message['content']!r}")
+        print(f"Saved the response to {output}")
         print(f"{model} is ready at {server.url}/v1")

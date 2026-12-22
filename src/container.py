@@ -1,6 +1,7 @@
 """Manage the Docker container and persistent Hugging Face cache."""
 
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +16,7 @@ IMAGE: str = (
 
 
 def run_docker(*args: str) -> str:
-    """Run Docker and return its standard output.
+    """Print the shell-quoted command, run Docker and return its standard output.
 
     Parameters
     ----------
@@ -27,8 +28,13 @@ def run_docker(*args: str) -> str:
     str
         Standard output without surrounding whitespace.
     """
+    command = ["docker", *args]
+    print(
+        f"$ {shlex.join(command)}",
+        flush=True,
+    )
     result = subprocess.run(
-        ["docker", *args],
+        command,
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -129,7 +135,7 @@ class Container:
                 previous,
             )
 
-        run_docker(
+        container_id = run_docker(
             "run",
             "--detach",
             "--name",
@@ -146,6 +152,10 @@ class Container:
             f"{cache}:/root/.cache/huggingface",
             self.image,
             *command,
+        )
+        print(
+            f"Started {self.name} ({container_id})",
+            flush=True,
         )
 
     def is_running(self) -> bool:

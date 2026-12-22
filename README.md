@@ -32,6 +32,8 @@ Run `python main.py` again to apply changes. This stops and removes the previous
 
 ## What happens on startup
 
+`python main.py` prints the configuration as JSON and shows each Docker command before it runs. The `docker run` command includes the full `vllm serve` arguments and the model cache path. Each health check shows the elapsed time and startup limit. The final output includes the test request, the model's reply and the path to the saved response.
+
 1. `deployment.start()` checks GPU access in the selected image and launches vLLM. Docker pulls the image if needed. vLLM downloads missing weights.
 2. `deployment.wait_until_ready()` checks that the container is running and polls `/health` for up to `startup_timeout_seconds` (two hours by default).
 3. `deployment.test()` requests a chat completion and saves it to `runtime/results/smoke-test.json`. The script exits and the container continues serving.
